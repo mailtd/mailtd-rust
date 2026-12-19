@@ -11,6 +11,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("invalid input: {0}")]
     Invalid(&'static str),
+    #[error("mailbox generation failed: {0}")]
+    Generation(&'static str),
     #[error(transparent)]
     Api(Box<ApiError>),
     #[error("HTTP request failed: {0}")]

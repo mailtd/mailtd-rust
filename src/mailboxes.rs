@@ -1,12 +1,12 @@
 use std::{collections::HashSet, time::Duration};
 
 use bytes::Bytes;
-use reqwest::Method;
-use serde::Deserialize;
+use reqwest::{Method, StatusCode};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
-use crate::{Client, Error, Message, Result};
+use crate::{Client, Error, Message, Result, client::Credential};
 
 /// Personal mailboxes protected by a password.
 #[derive(Clone, Copy)]
@@ -59,7 +59,12 @@ struct Domains {
 
 impl Mailboxes<'_> {
     pub async fn list_system_domains(&self) -> Result<Vec<MailboxDomain>> {
-        let result: Domains = self.0.get(&["system-domains"]).await?;
+        self.system_domains(true).await
+    }
+
+    pub(crate) async fn system_domains(&self, retry: bool) -> Result<Vec<MailboxDomain>> {
+        let request = self.0.request(Method::GET, &["system-domains"])?;
+        let result: Domains = self.0.send_json(request, self.0.timeout, retry).await?;
         if result.domains.iter().any(|item| item.domain.is_empty()) {
             return Err(Error::Protocol("missing system domain"));
         }
@@ -69,7 +74,7 @@ impl Mailboxes<'_> {
     /// Include verified custom domains only for an active personal account.
     pub async fn list_available_domains(&self) -> Result<Vec<MailboxDomain>> {
         let mut domains = self.list_system_domains().await?;
-        if !self.0.personal {
+        if self.0.credential != Credential::Personal {
             return Ok(domains);
         }
         let user = self.me().await?;
@@ -98,28 +103,36 @@ impl Mailboxes<'_> {
     }
 
     pub async fn create(&self, address: &str, password: &str) -> Result<MailboxSession> {
-        self.credentials("accounts", address, password).await
+        let (_, session) = self
+            .credentials("accounts", address, password, None)
+            .await?;
+        Ok(session)
     }
 
     /// Issue a mailbox token without changing the caller's current credential.
     pub async fn exchange_token(&self, address: &str, password: &str) -> Result<MailboxSession> {
-        self.credentials("token", address, password).await
+        let (_, session) = self.credentials("token", address, password, None).await?;
+        Ok(session)
     }
 
-    async fn credentials(
+    pub(crate) async fn credentials<T: DeserializeOwned>(
         &self,
         endpoint: &str,
         address: &str,
         password: &str,
-    ) -> Result<MailboxSession> {
+        pow: Option<Value>,
+    ) -> Result<(StatusCode, T)> {
         if address.trim().is_empty() || password.is_empty() {
             return Err(Error::Invalid("missing address or password"));
         }
-        let request = self
-            .0
-            .request(Method::POST, &[endpoint])?
-            .json(&json!({ "address": address, "password": password }));
-        self.0.send_json(request, self.0.timeout, false).await
+        let mut body = json!({ "address": address, "password": password });
+        if let Some(proof) = pow {
+            body["pow"] = proof;
+        }
+        let request = self.0.request(Method::POST, &[endpoint])?.json(&body);
+        self.0
+            .send_json_with_status(request, self.0.timeout, false)
+            .await
     }
 
     pub async fn switch_history_mailbox(&self, id: &str) -> Result<MailboxSession> {

@@ -28,36 +28,65 @@ impl Default for Options {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Credential {
+    Guest,
+    Personal,
+    Other,
+}
+
 /// Clone this client to share its connection pool across tasks.
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
     base: Url,
     pub(crate) timeout: Duration,
-    pub(crate) personal: bool,
+    pub(crate) credential: Credential,
     max_retries: u8,
 }
 
 impl Client {
+    /// Create a client without an Authorization header.
+    pub fn guest() -> Result<Self> {
+        Self::guest_with_options(Options::default())
+    }
+
+    pub fn guest_with_options(options: Options) -> Result<Self> {
+        Self::build(None, options)
+    }
+
     pub fn new(token: &str) -> Result<Self> {
         Self::with_options(token, Options::default())
     }
 
     pub fn with_options(token: &str, options: Options) -> Result<Self> {
-        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        if !valid_token(token) {
             return Err(Error::Invalid("supply a token without the Bearer prefix"));
         }
+        Self::build(Some(token), options)
+    }
+
+    fn build(token: Option<&str>, options: Options) -> Result<Self> {
         if options.timeout.is_zero() || options.max_retries > 10 {
             return Err(Error::Invalid(
                 "expected a positive timeout and at most 10 retries",
             ));
         }
         let base = api_root(&options.base_url)?;
-        let mut auth = header::HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| Error::Invalid("invalid API token"))?;
-        auth.set_sensitive(true);
         let mut headers = header::HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, auth);
+        let credential = if let Some(token) = token {
+            let mut auth = header::HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| Error::Invalid("invalid API token"))?;
+            auth.set_sensitive(true);
+            headers.insert(header::AUTHORIZATION, auth);
+            if token.starts_with("td_") || token.starts_with("tm_pro_") {
+                Credential::Personal
+            } else {
+                Credential::Other
+            }
+        } else {
+            Credential::Guest
+        };
         let http = reqwest::Client::builder()
             .user_agent(concat!("mailtd-rust/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
@@ -70,7 +99,7 @@ impl Client {
             base,
             timeout: options.timeout,
             max_retries: options.max_retries,
-            personal: token.starts_with("td_") || token.starts_with("tm_pro_"),
+            credential,
         })
     }
 
@@ -119,6 +148,16 @@ impl Client {
         timeout: Duration,
         retry: bool,
     ) -> Result<T> {
+        let (_, body) = self.send_json_with_status(request, timeout, retry).await?;
+        Ok(body)
+    }
+
+    pub(crate) async fn send_json_with_status<T: DeserializeOwned>(
+        &self,
+        request: RequestBuilder,
+        timeout: Duration,
+        retry: bool,
+    ) -> Result<(StatusCode, T)> {
         let response = self
             .send(
                 request
@@ -127,7 +166,10 @@ impl Client {
                 retry,
             )
             .await?;
-        Ok(serde_json::from_slice(&response.bytes().await?)?)
+        Ok((
+            response.status(),
+            serde_json::from_slice(&response.bytes().await?)?,
+        ))
     }
 
     pub(crate) async fn download(&self, path: &[&str], accept: &'static str) -> Result<Bytes> {
@@ -194,6 +236,10 @@ impl Client {
             }
         }
     }
+}
+
+pub(crate) fn valid_token(token: &str) -> bool {
+    !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
 pub(crate) async fn checked(response: Response) -> Result<Response> {

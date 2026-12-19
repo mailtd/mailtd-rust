@@ -16,7 +16,7 @@
 Receive email in a password-protected mailbox or give each integration test its own private inbox.
 Version 3 uses Tokio, reqwest and rustls to access the [Mail.td HTTP API v2](https://mail.td/api/v2/docs).
 
-[Installation](#installation) · [Private inboxes](#private-inboxes) · [Personal mailboxes](#personal-mailboxes) · [Live messages](#live-messages) · [Errors](#errors-and-retries)
+[Installation](#installation) · [Quick mailbox](#quick-mailbox) · [Private inboxes](#private-inboxes) · [Personal mailboxes](#personal-mailboxes) · [Live messages](#live-messages) · [Errors](#errors-and-retries)
 
 ## Installation
 
@@ -35,7 +35,8 @@ mailtd = "3"
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
-In your personal workspace, create an [API token](https://mail.td/pro/tokens) with `personal_full` access to run both examples.
+You can [create a guest mailbox](#quick-mailbox) without an API token.
+For the authenticated examples, create a [personal API token](https://mail.td/pro/tokens) with `personal_full` access.
 The examples use the live API by default. In Bash, enter the token without saving it in shell history.
 
 ```bash
@@ -44,8 +45,47 @@ echo
 export MAILTD_TOKEN
 ```
 
-Save either example as `src/main.rs` and run `cargo run`.
+Save a complete example as `src/main.rs` and run `cargo run`.
 Reuse a `Client` across requests. Cloning it shares the HTTP connection pool.
+
+## Quick mailbox
+
+The generated password is six characters long and includes uppercase letters, lowercase letters and digits.
+
+`quick()` generates a random address on the default system domain or the first available
+system domain. A guest client solves proof of work automatically.
+
+```no_run
+use mailtd::Client;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> mailtd::Result<()> {
+    let mailbox = Client::guest()?.quick().await?;
+    let reader = Client::new(&mailbox.token)?;
+    let page = reader.mailboxes().list_messages(&mailbox.id, 1).await?;
+    println!("{} has {} messages on page one", mailbox.address, page.messages.len());
+    Ok(())
+}
+```
+
+To create a mailbox with your API token, call `quick()` on the authenticated client.
+
+```no_run
+use mailtd::Client;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::new(&std::env::var("MAILTD_TOKEN")?)?;
+    let mailbox = client.quick().await?;
+    println!("{}", mailbox.address);
+    Ok(())
+}
+```
+
+A token client always uses its own credentials and never switches to guest mode.
+Both calls return a `QuickMailbox` with `id`, `address`, `token` and `password`.
+Keep the token and generated password out of logs. Save the password securely if you
+plan to reopen the mailbox. The original client keeps its credentials.
 
 ## Private inboxes
 
@@ -161,6 +201,7 @@ for missed messages and deduplicate by ID.
 
 | Entry point | Operations |
 | --- | --- |
+| `client.quick().await` | Create a random mailbox and get its credentials |
 | `client.mailboxes()` | Personal accounts, messages, attachments, history and custom domains |
 | `client.catch_all()` | Private domains, inboxes, injection, long polling, SSE and SMTP load tests |
 | `client.catch_all().message(domain, id)` | Read headers, links, text, HTML, SMTP logs, attachments or the original email |
@@ -189,7 +230,12 @@ Read-only GET requests retry up to three times on HTTP 429 or 503. The client re
 Without a hint the delay starts at 500 ms and doubles. Writes, reads with deletion, personal mailbox
 polling and SSE subscriptions are never automatically replayed.
 
-Use `Client::with_options` to configure a custom API root, timeouts or `max_retries: 0`.
+`quick()` returns HTTP and network errors immediately, including during domain lookup.
+Only a valid guest proof challenge triggers another creation attempt. The client waits
+at least one second per challenge and accepts up to three difficulty increases.
+
+Use `Client::with_options` or `Client::guest_with_options` to configure a custom API root,
+timeouts or `max_retries: 0`. Use the same options for the mailbox reader.
 The default request deadline and SSE idle timeout are 30 seconds. Private long polls
 allow at least the requested wait plus 10 seconds per attempt.
 

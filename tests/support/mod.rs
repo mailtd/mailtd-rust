@@ -40,26 +40,28 @@ pub fn json(data: Value) -> Response {
 
 impl Server {
     pub async fn new(replies: Vec<Response>) -> Self {
+        let mut replies = replies.into_iter();
+        Self::respond(move |_| replies.next().expect("unexpected request")).await
+    }
+
+    pub async fn respond(handler: impl FnMut(&Request) -> Response + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("listen on loopback");
         let base = format!("http://{}/gateway", listener.local_addr().unwrap());
         let received = Arc::new(Mutex::new(VecDeque::new()));
         let requests = received.clone();
-        let responses = Arc::new(Mutex::new(VecDeque::from(replies)));
+        let handler = Arc::new(Mutex::new(handler));
         let app = Router::new().fallback(
             move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
-                requests.lock().unwrap().push_back(Request {
+                let request = Request {
                     method,
                     uri,
                     headers,
                     body,
-                });
-                let reply = responses
-                    .lock()
-                    .unwrap()
-                    .pop_front()
-                    .expect("unexpected request");
+                };
+                let reply = handler.lock().unwrap()(&request);
+                requests.lock().unwrap().push_back(request);
                 async move { reply }
             },
         );
@@ -81,6 +83,10 @@ impl Server {
     }
 
     pub fn take(&self, method: &str, path: &str) -> Request {
+        self.take_with_auth(method, path, Some("Bearer td_test"))
+    }
+
+    pub fn take_with_auth(&self, method: &str, path: &str, auth: Option<&str>) -> Request {
         let request = self
             .received
             .lock()
@@ -89,7 +95,13 @@ impl Server {
             .expect("missing request");
         assert_eq!(request.method, method);
         assert_eq!(request.uri.to_string(), format!("/gateway/api/v2{path}"));
-        assert_eq!(request.headers["authorization"], "Bearer td_test");
+        assert_eq!(
+            request
+                .headers
+                .get("authorization")
+                .map(|v| v.to_str().unwrap()),
+            auth
+        );
         assert_eq!(
             request.headers["user-agent"],
             concat!("mailtd-rust/", env!("CARGO_PKG_VERSION"))
