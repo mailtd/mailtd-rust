@@ -5,6 +5,8 @@
 </p>
 
 <p align="center">
+  <a href="https://crates.io/crates/mailtd"><img src="https://img.shields.io/crates/v/mailtd" alt="Crates.io Version"></a>
+  <a href="https://crates.io/crates/mailtd"><img src="https://img.shields.io/crates/d/mailtd" alt="Crates.io Downloads"></a>
   <img src="https://img.shields.io/badge/Rust-Edition_2024-B7410E" alt="Rust edition 2024">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4C9A2A" alt="MIT License"></a>
 </p>
