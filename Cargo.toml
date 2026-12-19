@@ -1,0 +1,29 @@
+[package]
+name = "mailtd"
+version = "3.0.0"
+edition = "2024"
+description = "Async Rust client for Mail.td mailboxes and private email testing"
+license = "MIT"
+homepage = "https://mail.td/api"
+repository = "https://github.com/mailtd/mailtd-rust"
+documentation = "https://mail.td/api/v2/docs"
+readme = "README.md"
+keywords = ["email", "mailbox", "testing", "smtp", "sse"]
+categories = ["api-bindings", "asynchronous"]
+include = ["src/**", "tests/**", "README.md", "LICENSE", "Cargo.toml"]
+
+[dependencies]
+bytes = "1"
+httpdate = "1"
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+tokio = { version = "1", features = ["macros", "rt", "net"] }
+
+# This SDK also builds outside the Mail.td server repository.
+[workspace]
